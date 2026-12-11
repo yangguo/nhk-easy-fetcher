@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from selectolax.parser import HTMLParser, Node
+from selectolax.lexbor import LexborHTMLParser, LexborNode
 
 from nhk_easy_fetcher.article_ids import extract_article_id
 from nhk_easy_fetcher.errors import FullContentUnavailable, ParseSuspect
@@ -22,23 +22,23 @@ from nhk_easy_fetcher.page_mode import detect_page_mode
 DATE_RE = re.compile(r"(\d{4})年(\d{1,2})月(\d{1,2})日")
 
 
-def _required(node: Node | None, name: str) -> Node:
+def _required(node: LexborNode | None, name: str) -> LexborNode:
     if node is None:
         raise ParseSuspect(f"Missing required element: {name}")
     return node
 
 
-def _strip_event_attrs(node: Node) -> None:
-    for attr in list(node.attributes.keys()):
+def _strip_event_attrs(node: LexborNode) -> None:
+    for attr in list(node.attributes):
         if attr.startswith("on"):
-            del node.attributes[attr]
+            del node.attrs[attr]
 
 
 def _strip_ruby_to_plain(html: str) -> str:
     without_rt = re.sub(r"<rt[^>]*>.*?</rt>", "", html, flags=re.DOTALL | re.IGNORECASE)
     without_rp = re.sub(r"<rp[^>]*>.*?</rp>", "", without_rt, flags=re.DOTALL | re.IGNORECASE)
     without_tags = re.sub(r"</?ruby[^>]*>", "", without_rp, flags=re.IGNORECASE)
-    return HTMLParser(without_tags).text(strip=True)
+    return LexborHTMLParser(without_tags).text(strip=True)
 
 
 def _ruby_to_readings(html: str) -> str:
@@ -50,31 +50,32 @@ def _ruby_to_readings(html: str) -> str:
     )
     without_rp = re.sub(r"<rp[^>]*>.*?</rp>", "", with_readings, flags=re.DOTALL | re.IGNORECASE)
     without_tags = re.sub(r"</?ruby[^>]*>", "", without_rp, flags=re.IGNORECASE)
-    return HTMLParser(without_tags).text(strip=True)
+    return LexborHTMLParser(without_tags).text(strip=True)
 
 
-def _node_to_plain(node: Node) -> str:
+def _node_to_plain(node: LexborNode) -> str:
     return _strip_ruby_to_plain(node.html or "")
 
 
-def _node_to_readings(node: Node) -> str:
+def _node_to_readings(node: LexborNode) -> str:
     return _ruby_to_readings(node.html or "")
 
 
-def _node_to_html(node: Node) -> str:
-    fragment = HTMLParser(node.html or "").body
+def _node_to_html(node: LexborNode) -> str:
+    fragment = LexborHTMLParser(node.html or "").body
     if fragment is None:
         return node.html or ""
     for tag in fragment.css("script, style"):
         tag.decompose()
     for anchor in fragment.css("a"):
-        anchor.attributes.pop("href", None)
+        if "href" in anchor.attrs:
+            del anchor.attrs["href"]
     for elem in fragment.css("*"):
         _strip_event_attrs(elem)
     return fragment.html or ""
 
 
-def _parse_text_view(node: Node) -> TextView:
+def _parse_text_view(node: LexborNode) -> TextView:
     return TextView(
         plain=_node_to_plain(node),
         with_readings=_node_to_readings(node),
@@ -82,7 +83,7 @@ def _parse_text_view(node: Node) -> TextView:
     )
 
 
-def _parse_date(tree: HTMLParser, tz: str = "Asia/Tokyo") -> datetime | None:
+def _parse_date(tree: LexborHTMLParser, tz: str = "Asia/Tokyo") -> datetime | None:
     date_node = tree.css_first(".article-date")
     if date_node is None:
         return None
@@ -108,7 +109,7 @@ def parse_complete_article(
     if page_mode is not PageMode.CLASSIC_COMPLETE:
         raise FullContentUnavailable(source_url, page_mode=page_mode.value)
 
-    tree = HTMLParser(html)
+    tree = LexborHTMLParser(html)
     title_node = _required(tree.css_first(".article-title"), "title")
     body = _required(tree.css_first("#js-article-body"), "article body")
 
